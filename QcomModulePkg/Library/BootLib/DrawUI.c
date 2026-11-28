@@ -39,6 +39,7 @@
 #include <Protocol/HiiFont.h>
 #include "WarningIconMask.h"
 #include "GoogleSansFontPackages.h"
+#include "FastbootBatteryIcons.h"
 
 STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL *GraphicsOutputProtocol;
 STATIC EFI_GRAPHICS_OUTPUT_BLT_PIXEL *LogoBlt;
@@ -242,7 +243,8 @@ DrawFastbootKeyHints (UINT32 UpY,
                       UINT32 DownY,
                       UINT32 PowerY,
                       UINT32 ButtonHeight,
-                      CHAR8 *PowerAction)
+                      CHAR8 *PowerAction,
+                      UINT32 PowerActionColor)
 {
   UINT32 ScreenWidth = GetResolutionWidth ();
   UINT32 IconWidth;
@@ -267,12 +269,13 @@ DrawFastbootKeyHints (UINT32 UpY,
       0, PowerY, IconX, MIN (ButtonHeight, ScreenHeight - PowerY), 0);
 
   AsciiSPrint (Hint.Msg, sizeof (Hint.Msg), "%a", PowerAction);
-  Hint.FgColor = BGR_WHITE;
+  Hint.FgColor = PowerActionColor;
   Hint.BgColor = BGR_BLACK;
   Hint.Location = PowerY + (ButtonHeight - 50) / 2;
   DrawFastbootBitmap (&Hint, IconX - 32, 50, TRUE);
 
   AsciiSPrint (Hint.Msg, sizeof (Hint.Msg), "Press the Volume keys");
+  Hint.FgColor = BGR_WHITE;
   Hint.Location = UpY + (DownY - UpY) / 2 + 9 - 44;
   DrawFastbootBitmap (&Hint, IconX - 32, 35, TRUE);
   AsciiSPrint (Hint.Msg, sizeof (Hint.Msg), "to select a different menu");
@@ -783,6 +786,51 @@ DrawFastbootText (MENU_MSG_INFO *Message, UINT32 X, UINT16 FontSize)
   if (FontSize != 35 && FontSize != 40 && FontSize != 50)
     return EFI_INVALID_PARAMETER;
   return DrawFastbootBitmap (Message, X, FontSize, FALSE);
+}
+
+VOID
+DrawFastbootBattery (UINT32 Level)
+{
+  enum {
+    X = 76, Y = 48, FontSize = 50,
+    IconWidth = FASTBOOT_BATTERY_ICON_WIDTH,
+    IconHeight = FASTBOOT_BATTERY_ICON_HEIGHT, RegionWidth = 230
+  };
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Pixels[IconWidth];
+  MENU_MSG_INFO Label = {0};
+  UINT32 Row, Col, Icon, Count;
+  UINT8 Alpha;
+  CONST UINT16 *Run;
+
+  if (GetResolutionWidth () < X + RegionWidth ||
+      GetResolutionHeight () < Y + FontSize)
+    return;
+  GraphicsOutputProtocol->Blt (
+      GraphicsOutputProtocol, &mColors[BGR_BLACK], EfiBltVideoFill,
+      0, 0, X, Y, RegionWidth, FontSize, 0);
+  if (Level > 100)
+    return;
+
+  /* Each step adds one seventh of the interior; round to nearest. */
+  Icon = MAX (1U, (Level * 7 + 50) / 100) - 1;
+  for (Row = 0; Row < IconHeight; Row++) {
+    Run = mBatteryIconRows[mBatteryIcons[Icon][Row]];
+    Col = 0;
+    while (Col < IconWidth && *Run) {
+      Count = *Run >> 8;
+      Alpha = (UINT8)*Run++;
+      while (Count-- && Col < IconWidth)
+        Pixels[Col++] = (EFI_GRAPHICS_OUTPUT_BLT_PIXEL){Alpha, Alpha, Alpha, 0};
+    }
+    GraphicsOutputProtocol->Blt (
+        GraphicsOutputProtocol, Pixels, EfiBltBufferToVideo, 0, 0, X,
+        Y + (FontSize - IconHeight) / 2 + Row, ARRAY_SIZE (Pixels), 1, 0);
+  }
+  Label.Location = Y;
+  Label.FgColor = BGR_WHITE;
+  Label.BgColor = BGR_BLACK;
+  AsciiSPrint (Label.Msg, sizeof (Label.Msg), "%u%%", Level);
+  DrawFastbootText (&Label, X + IconWidth + 10, FontSize);
 }
 
 /**

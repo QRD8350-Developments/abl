@@ -172,11 +172,13 @@ UpdateMsgBackground (MENU_MSG_INFO *MenuMsgInfo, UINT32 NewBgColor);
 VOID DrawFastbootWarningIcon (UINT32 BottomY);
 UINT32 GetResolutionHeight (VOID);
 EFI_STATUS DrawFastbootText (MENU_MSG_INFO *Message, UINT32 X, UINT16 FontSize);
+VOID DrawFastbootBattery (UINT32 Level);
 VOID DrawFastbootKeyHints (UINT32 UpY,
                            UINT32 DownY,
                            UINT32 PowerY,
                            UINT32 ButtonHeight,
-                           CHAR8 *PowerAction);
+                           CHAR8 *PowerAction,
+                           UINT32 PowerActionColor);
 EFI_STATUS BackUpBootLogoBltBuffer (VOID);
 VOID RestoreBootLogoBitBuffer (VOID);
 VOID FreeBootLogoBltBuffer (VOID);

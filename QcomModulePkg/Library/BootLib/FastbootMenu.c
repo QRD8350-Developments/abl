@@ -264,7 +264,8 @@ UpdateFastbootOptionItem (UINT32 OptionItem, UINT32 *pLocation)
                         ScreenHeight * 83 / 290 -
                             FASTBOOT_KEY_BUTTON_HEIGHT / 2,
                         FASTBOOT_KEY_BUTTON_HEIGHT,
-                        mFastbootOptionTitle[OptionItem].Msg);
+                         mFastbootOptionTitle[OptionItem].Msg,
+                         OptionItem == 0 ? BGR_GREEN : BGR_WHITE);
   if (pLocation != NULL) {
     Slot BootSlot = GetCurrentSlotSuffix ();
     /* From BUILD_TIME through the single visible DEVICE STATE row. */

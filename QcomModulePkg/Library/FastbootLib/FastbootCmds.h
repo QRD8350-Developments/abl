@@ -184,6 +184,7 @@ VOID PartitionDump (VOID);
 VOID *FastbootDloadBuffer (VOID);
 
 ANDROID_FASTBOOT_STATE FastbootCurrentState (VOID);
+CONST CHAR8 *ReadFastbootBatteryLevel (UINT32 *Level);
 
 EFI_STATUS
 UpdateDevInfo (CHAR16 *Pname, CHAR8 *ImgVersion);

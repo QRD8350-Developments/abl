@@ -44,6 +44,7 @@ found at
 
 #include <Uefi.h>
 #include <Library/DebugLib.h>
+#include <Library/DrawUI.h>
 #include <Library/FastbootMenu.h>
 #include <Library/LinuxLoaderLib.h>
 #include <Library/MenuKeysDetection.h>
@@ -385,6 +386,8 @@ EFI_STATUS HandleUsbEvents (VOID)
 EFI_STATUS FastbootInitialize (VOID)
 {
   EFI_STATUS Status = EFI_SUCCESS;
+  EFI_EVENT BatteryTimer = NULL;
+  UINT32 BatteryLevel = 101;
 
   DEBUG ((EFI_D_INFO, "Fastboot Build Info: %a %a\n", __DATE__, __TIME__));
   BootStatsSetTimeStamp (BS_BL_START);
@@ -397,6 +400,14 @@ EFI_STATUS FastbootInitialize (VOID)
   }
 
   DisplayFastbootMenu ();
+  if (ReadFastbootBatteryLevel (&BatteryLevel) == NULL)
+    DrawFastbootBattery (BatteryLevel);
+  if (!EFI_ERROR (gBS->CreateEvent (EVT_TIMER, TPL_APPLICATION, NULL, NULL,
+                                    &BatteryTimer)) &&
+      EFI_ERROR (gBS->SetTimer (BatteryTimer, TimerPeriodic, 50000000))) {
+    gBS->CloseEvent (BatteryTimer);
+    BatteryTimer = NULL;
+  }
 
   /* Wait for USB events in tight loop */
   while (1) {
@@ -410,7 +421,20 @@ EFI_STATUS FastbootInitialize (VOID)
       DEBUG ((EFI_D_ERROR, "Continue detected, Exiting App...\n"));
       break;
     }
+
+    if (BatteryTimer && FastbootCurrentState () == ExpectCmdState &&
+        gBS->CheckEvent (BatteryTimer) == EFI_SUCCESS) {
+      UINT32 Level;
+
+      if (ReadFastbootBatteryLevel (&Level) == NULL && Level != BatteryLevel) {
+        DrawFastbootBattery (Level);
+        BatteryLevel = Level;
+      }
+    }
   }
+
+  if (BatteryTimer)
+    gBS->CloseEvent (BatteryTimer);
 
   /* Close the fastboot app and stop USB device */
   Status = FastbootCmdsUnInit ();

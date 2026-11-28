@@ -2755,6 +2755,116 @@ STATIC VOID CmdGetVarAll (VOID)
   FastbootOkay (GetVarAll);
 }
 
+/* Lahaina BSP EFIPmicGlink.h ABI prefix, through LinkStatus. */
+typedef struct {
+  UINT32 StateOfCharge;
+  INT32 ChargeCurrent;
+  INT32 BatteryVoltage;
+  INT32 BatteryTemperature;
+  UINT32 PowerState;
+  UINT32 ChargingSource;
+} FASTBOOT_PMIC_BATTERY_STATUS;
+
+typedef struct {
+  BOOLEAN IsPMICChannelOpen;
+} FASTBOOT_PMIC_LINK_STATUS;
+
+typedef struct {
+  UINT64 Revision;
+  VOID (EFIAPI *BeforeGetBatteryStatus[5])(VOID);
+  EFI_STATUS (EFIAPI *GetBatteryStatus)(UINT32 BatteryIndex,
+                                      FASTBOOT_PMIC_BATTERY_STATUS *Battery);
+  VOID (EFIAPI *BeforeLinkStatus[2])(VOID);
+  EFI_STATUS (EFIAPI *LinkStatus)(FASTBOOT_PMIC_LINK_STATUS *Link);
+} FASTBOOT_PMIC_GLINK;
+
+/* Lahaina BSP EFIPmicFg.h ABI prefix, through FgBasicGetPmicInfo. */
+typedef struct {
+  UINT32 StateOfCharge;
+  INT32 ChargeCurrent;
+  INT32 BatteryVoltage;
+  INT32 BatteryTemperature;
+  UINT32 Ocv;
+} FASTBOOT_FG_BATTERY_STATUS;
+
+typedef struct {
+  UINT32 PmicIndex;
+  UINT32 SlaveIndex;
+} FASTBOOT_FG_PMIC_INFO;
+
+typedef struct {
+  UINT64 Revision;
+  VOID (EFIAPI *BeforeGetBatteryStatus[2])(VOID);
+  EFI_STATUS (EFIAPI *GetBatteryStatus)(UINT32 PmicIndex,
+                                      FASTBOOT_FG_BATTERY_STATUS *Battery);
+  VOID (EFIAPI *BeforeGetPmicInfo[9])(VOID);
+  EFI_STATUS (EFIAPI *GetPmicInfo)(FASTBOOT_FG_PMIC_INFO *Info);
+} FASTBOOT_PMIC_FG;
+
+STATIC CONST CHAR8 *
+GetFuelGaugeLevel (UINT32 *Level)
+{
+  STATIC EFI_GUID PmicFgGuid = {
+    0x9aed0312, 0x724a, 0x4209, {0x86, 0x20, 0xf9, 0x3d, 0xe0, 0xbb, 0xd8, 0xfb}
+  };
+  FASTBOOT_PMIC_FG *Fg;
+  FASTBOOT_FG_PMIC_INFO Info = {0};
+  FASTBOOT_FG_BATTERY_STATUS Battery = {0};
+  EFI_STATUS Status;
+
+  Status = gBS->LocateProtocol (&PmicFgGuid, NULL, (VOID **)&Fg);
+  if (EFI_ERROR (Status))
+    return "PMIC fuel gauge protocol unavailable";
+  if (Fg->Revision != 0x00010018 || !Fg->GetPmicInfo || !Fg->GetBatteryStatus)
+    return "PMIC fuel gauge ABI unsupported";
+  Status = Fg->GetPmicInfo (&Info);
+  if (EFI_ERROR (Status))
+    return "PMIC fuel gauge index unavailable";
+  Status = Fg->GetBatteryStatus (Info.PmicIndex, &Battery);
+  if (EFI_ERROR (Status) || Battery.StateOfCharge > 100)
+    return "PMIC fuel gauge percentage unavailable";
+
+  *Level = Battery.StateOfCharge;
+  return NULL;
+}
+
+CONST CHAR8 *
+ReadFastbootBatteryLevel (UINT32 *Level)
+{
+  STATIC EFI_GUID PmicGlinkGuid = {
+    0x7429eb07, 0xf2e3, 0x4a6b, {0xaa, 0x96, 0xc9, 0x09, 0xcd, 0x95, 0x6e, 0xf7}
+  };
+  FASTBOOT_PMIC_GLINK *Pmic;
+  FASTBOOT_PMIC_LINK_STATUS Link = {0};
+  FASTBOOT_PMIC_BATTERY_STATUS Battery = {0};
+  EFI_STATUS Status;
+
+  Status = gBS->LocateProtocol (&PmicGlinkGuid, NULL, (VOID **)&Pmic);
+  if (!EFI_ERROR (Status) && Pmic->LinkStatus && Pmic->GetBatteryStatus &&
+      !EFI_ERROR (Pmic->LinkStatus (&Link)) && Link.IsPMICChannelOpen &&
+      !EFI_ERROR (Pmic->GetBatteryStatus (0, &Battery)) &&
+      Battery.StateOfCharge <= 100) {
+    *Level = Battery.StateOfCharge;
+    return NULL;
+  }
+  return GetFuelGaugeLevel (Level);
+}
+
+STATIC VOID
+GetBatteryLevel (VOID)
+{
+  CHAR8 Response[MAX_RSP_SIZE];
+  UINT32 Level;
+  CONST CHAR8 *Error = ReadFastbootBatteryLevel (&Level);
+
+  if (Error) {
+    FastbootFail (Error);
+    return;
+  }
+  AsciiSPrint (Response, sizeof (Response), "%u", Level);
+  FastbootOkay (Response);
+}
+
 STATIC VOID
 CmdGetVar (CONST CHAR8 *Arg, VOID *Data, UINT32 Size)
 {
@@ -2763,6 +2873,11 @@ CmdGetVar (CONST CHAR8 *Arg, VOID *Data, UINT32 Size)
   CHAR16 PartNameUniStr[MAX_GPT_NAME_SIZE];
   CHAR8 *Token = AsciiStrStr (Arg, "partition-");
   CHAR8 CurrentSlotAsc[MAX_SLOT_SUFFIX_SZ];
+
+  if (AsciiStrCmp (Arg, "battery-level") == 0) {
+    GetBatteryLevel ();
+    return;
+  }
 
   UpdateGetVarVariable ();
 
