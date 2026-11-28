@@ -54,6 +54,8 @@ found at
 #include <Library/UefiLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
 #include <Protocol/EFIUsbDevice.h>
+#include <Protocol/EFIScm.h>
+#include <Protocol/scm_sip_interface.h>
 
 #include "BootStats.h"
 #include "FastbootCmds.h"
@@ -65,6 +67,29 @@ found at
 /* Global fastboot data */
 static FastbootDeviceData Fbd;
 static USB_DEVICE_DESCRIPTOR_SET DescSet;
+
+STATIC VOID
+TryDisableEudBeforeUsb (VOID)
+{
+  QCOM_SCM_PROTOCOL *Scm;
+  /* EUDEnableAddr from the Lahaina BSP/XBL configuration. */
+  UINT64 Params[SCM_MAX_NUM_PARAMETERS] = {0x088e2000, 0};
+  UINT64 Results[SCM_MAX_NUM_RESULTS] = {0};
+  UINT8 State;
+  UINTN Size = sizeof (State);
+  EFI_STATUS Status;
+
+  Status = gRT->GetVariable (L"EUDState", &gQcomTokenSpaceGuid,
+                             NULL, &Size, &State);
+  if (EFI_ERROR (Status) || Size != sizeof (State) || State != 0)
+    return;
+  Status = gBS->LocateProtocol (&gQcomScmProtocolGuid, NULL, (VOID **)&Scm);
+  if (EFI_ERROR (Status))
+    return;
+  Scm->ScmSipSysCall (
+      Scm, TZ_IO_ACCESS_WRITE_ID, TZ_IO_ACCESS_WRITE_ID_PARAM_ID,
+      Params, Results);
+}
 
 STATIC
 CONST
@@ -128,10 +153,10 @@ STATIC EFI_STATUS FastbootUsbDeviceStart (VOID)
   EFI_STATUS Status;
   EFI_USB_BUS_SPEED UsbMaxSupportSpeed;
   UINTN UsbSpeedDataSize;
-  USB_DEVICE_DESCRIPTOR *DevDesc;
-  USB_DEVICE_DESCRIPTOR *SSDevDesc;
-  VOID *Descriptors;
-  VOID *SSDescriptors;
+  USB_DEVICE_DESCRIPTOR *DevDesc = NULL;
+  USB_DEVICE_DESCRIPTOR *SSDevDesc = NULL;
+  VOID *Descriptors = NULL;
+  VOID *SSDescriptors = NULL;
   EFI_EVENT UsbConfigEvt;
   EFI_GUID UsbDeviceProtolGuid = {
       0xd9d9ce48,
@@ -144,6 +169,7 @@ STATIC EFI_STATUS FastbootUsbDeviceStart (VOID)
       0x4e44,
       {0x8c, 0x78, 0x9c, 0x9e, 0x5b, 0x53, 0xd, 0x36}};
 
+  TryDisableEudBeforeUsb ();
   Status = gBS->CreateEventEx (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, DummyNotify,
                                NULL, &InitUsbControllerGuid, &UsbConfigEvt);
   if (EFI_ERROR (Status)) {
@@ -172,6 +198,8 @@ STATIC EFI_STATUS FastbootUsbDeviceStart (VOID)
 
   /* Build the descriptor for fastboot */
   BuildDefaultDescriptors (&DevDesc, &Descriptors, &SSDevDesc, &SSDescriptors);
+  if (!DevDesc || !SSDevDesc || !Descriptors || !SSDescriptors)
+    return EFI_NOT_STARTED;
   UsbSpeedDataSize = sizeof (UsbMaxSupportSpeed);
   Status = gRT->GetVariable ((CHAR16 *)L"UsbfnMaxSpeed",
                              &gQcomTokenSpaceGuid,

@@ -75,7 +75,8 @@
   gEfiBlockIoProtocolGuid
   gEfiDiskIoProtocolGuid
   gEfiPartitionRecordGuid
-  gEfiUsbDeviceProtocolGuid
+	gEfiUsbDeviceProtocolGuid
+	gQcomScmProtocolGuid
   gEfiUsbfnIoProtocolGuid
   gEfiMemCardInfoProtocolGuid
   gEfiEraseBlockProtocolGuid
