@@ -97,6 +97,9 @@ typedef enum {
   BGR_BLUE,
   BGR_CYAN,
   BGR_SILVER,
+  BGR_PIXEL_RED,
+  BGR_PIXEL_CYAN,
+  BGR_PIXEL_YELLOW,
 } COLOR_TYPE;
 
 typedef enum {
@@ -166,6 +169,14 @@ EFI_STATUS
 DrawMenu (MENU_MSG_INFO *TargetMenu, UINT32 *Height);
 EFI_STATUS
 UpdateMsgBackground (MENU_MSG_INFO *MenuMsgInfo, UINT32 NewBgColor);
+VOID DrawFastbootWarningIcon (UINT32 BottomY);
+UINT32 GetResolutionHeight (VOID);
+EFI_STATUS DrawFastbootText (MENU_MSG_INFO *Message, UINT32 X, UINT16 FontSize);
+VOID DrawFastbootKeyHints (UINT32 UpY,
+                           UINT32 DownY,
+                           UINT32 PowerY,
+                           UINT32 ButtonHeight,
+                           CHAR8 *PowerAction);
 EFI_STATUS BackUpBootLogoBltBuffer (VOID);
 VOID RestoreBootLogoBitBuffer (VOID);
 VOID FreeBootLogoBltBuffer (VOID);

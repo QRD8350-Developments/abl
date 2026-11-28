@@ -37,10 +37,14 @@
 #include <Protocol/GraphicsOutput.h>
 #include <Uefi.h>
 #include <Protocol/HiiFont.h>
+#include "WarningIconMask.h"
+#include "GoogleSansFontPackages.h"
 
 STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL *GraphicsOutputProtocol;
 STATIC EFI_GRAPHICS_OUTPUT_BLT_PIXEL *LogoBlt;
 STATIC EFI_HII_FONT_PROTOCOL  *gHiiFont = NULL;
+STATIC EFI_STATUS DrawFastbootBitmap (MENU_MSG_INFO *Message, UINT32 X,
+                                      UINT16 FontSize, BOOLEAN AlignRight);
 
 STATIC CHAR16 *mFactorName[] = {
         [1] = (CHAR16 *)L"",        [2] = (CHAR16 *)SYSFONT_2x,
@@ -60,6 +64,9 @@ STATIC EFI_GRAPHICS_OUTPUT_BLT_PIXEL mColors[] = {
         [BGR_BLUE] = {0xff, 0x00, 0x00, 0x00},
         [BGR_CYAN] = {0xff, 0xff, 0x00, 0x00},
         [BGR_SILVER] = {0xc0, 0xc0, 0xc0, 0x00},
+        [BGR_PIXEL_RED] = {0x35, 0x43, 0xea, 0x00},
+        [BGR_PIXEL_CYAN] = {0xff, 0xf9, 0x4a, 0x00},
+        [BGR_PIXEL_YELLOW] = {0x00, 0xcc, 0xff, 0x00},
 };
 
 STATIC UINT32 GetResolutionWidth (VOID)
@@ -94,7 +101,7 @@ STATIC UINT32 GetResolutionWidth (VOID)
   return Width;
 }
 
-STATIC UINT32 GetResolutionHeight (VOID)
+UINT32 GetResolutionHeight (VOID)
 {
   STATIC UINT32 Height;
   EFI_HANDLE ConsoleHandle = (EFI_HANDLE)NULL;
@@ -124,6 +131,169 @@ STATIC UINT32 GetResolutionHeight (VOID)
     DEBUG ((EFI_D_ERROR, "Failed to get the height of the screen.\n"));
 
   return Height;
+}
+
+VOID
+DrawFastbootWarningIcon (UINT32 BottomY)
+{
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL WarningColor = {0x35, 0x43, 0xea, 0x00};
+  UINT32 Size, BottomOffset, Left, Right, Top, Next;
+  UINT32 X;
+  UINT32 Row;
+  UINT32 Col;
+  UINT32 RunStart;
+  UINT32 Y;
+  UINT32 Width;
+  UINT32 Height;
+
+  Width = GetResolutionWidth ();
+  Height = GetResolutionHeight ();
+  if (Width == 0 || Height == 0)
+    return;
+
+  /* SVG triangle fills 22/24 of its canvas and ends at y=21/24. */
+  Size = Width * 11 / 100;
+  BottomOffset = Size * 21 / 24;
+  X = Width * 66 / 1000;
+  if (BottomY < BottomOffset)
+    return;
+  Y = BottomY - BottomOffset;
+
+  for (Row = 0; Row < WARNING_ICON_SIZE; Row++) {
+    Top = Y + Row * Size / WARNING_ICON_SIZE;
+    Next = Y + (Row + 1) * Size / WARNING_ICON_SIZE;
+    if (Next == Top || Top >= Height)
+      continue;
+    Col = 0;
+    while (Col < WARNING_ICON_SIZE) {
+      if ((mWarningIconMask[Row][Col / 64] & LShiftU64 (1, Col % 64)) == 0) {
+        Col++;
+        continue;
+      }
+
+      RunStart = Col;
+      while (Col < WARNING_ICON_SIZE &&
+             (mWarningIconMask[Row][Col / 64] & LShiftU64 (1, Col % 64)) != 0)
+        Col++;
+
+      Left = X + RunStart * Size / WARNING_ICON_SIZE;
+      Right = X + Col * Size / WARNING_ICON_SIZE;
+      if (Right == Left)
+        continue;
+
+      GraphicsOutputProtocol->Blt (
+          GraphicsOutputProtocol, &WarningColor, EfiBltVideoFill, 0, 0,
+          Left, Top, Right - Left, MIN (Next - Top, Height - Top), 0);
+    }
+  }
+}
+
+STATIC VOID
+DrawFastbootKeyRect (UINT32 X, UINT32 Y, UINT32 Width, UINT32 Height)
+{
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL White = {0xff, 0xff, 0xff, 0x00};
+  UINT32 ScreenWidth = GetResolutionWidth ();
+  UINT32 ScreenHeight = GetResolutionHeight ();
+
+  if (X >= ScreenWidth || Y >= ScreenHeight)
+    return;
+
+  GraphicsOutputProtocol->Blt (
+      GraphicsOutputProtocol, &White, EfiBltVideoFill, 0, 0, X, Y,
+      MIN (Width, ScreenWidth - X), MIN (Height, ScreenHeight - Y), 0);
+}
+
+STATIC VOID
+DrawFastbootArrow (UINT32 X, UINT32 Y, UINT32 Height, BOOLEAN PointUp)
+{
+  UINT32 Half = Height / 2;
+  UINT32 Stroke = MAX (Height / 5, 2);
+  UINT32 I, Row;
+
+  for (I = 0; I <= Half; I++) {
+    Row = PointUp ? I : Half - I;
+    DrawFastbootKeyRect (X + Half - I, Y + Row, Stroke, Stroke);
+    DrawFastbootKeyRect (X + Half + I, Y + Row, Stroke, Stroke);
+  }
+}
+
+STATIC VOID
+DrawFastbootPowerBlock (UINT32 X, UINT32 Y, UINT32 Width, UINT32 Height)
+{
+  CONST UINT32 Radius = 16;
+  UINT32 Row, Inset, Dy, Dx;
+
+  DrawFastbootKeyRect (X, Y + Radius, Width, Height - 2 * Radius);
+  for (Row = 0; Row < Radius; Row++) {
+    Dy = 2 * (Radius - Row) - 1;
+    for (Inset = 0; Inset < Radius; Inset++) {
+      Dx = 2 * (Radius - Inset) - 1;
+      if (Dx * Dx + Dy * Dy <= 4 * Radius * Radius)
+        break;
+    }
+    DrawFastbootKeyRect (X + Inset, Y + Row, Width - Inset, 1);
+    DrawFastbootKeyRect (X + Inset, Y + Height - 1 - Row,
+                         Width - Inset, 1);
+  }
+}
+
+VOID
+DrawFastbootKeyHints (UINT32 UpY,
+                      UINT32 DownY,
+                      UINT32 PowerY,
+                      UINT32 ButtonHeight,
+                      CHAR8 *PowerAction)
+{
+  UINT32 ScreenWidth = GetResolutionWidth ();
+  UINT32 IconWidth;
+  UINT32 IconX;
+  UINT32 I, ChevronX, ChevronY;
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL ChevronColor = {0x1f, 0x1b, 0x1c, 0};
+  UINT32 ScreenHeight = GetResolutionHeight ();
+  MENU_MSG_INFO Hint = {0};
+
+  if (ButtonHeight == 0 || ScreenWidth == 0)
+    return;
+
+  IconWidth = ButtonHeight * 71 / 110;
+  IconX = ScreenWidth - IconWidth;
+
+  if (PowerY >= ScreenHeight || IconX <= 32)
+    return;
+
+  /* Long right-aligned actions can start left of the right-hand column. */
+  GraphicsOutputProtocol->Blt (
+      GraphicsOutputProtocol, &mColors[BGR_BLACK], EfiBltVideoFill, 0, 0,
+      0, PowerY, IconX, MIN (ButtonHeight, ScreenHeight - PowerY), 0);
+
+  AsciiSPrint (Hint.Msg, sizeof (Hint.Msg), "%a", PowerAction);
+  Hint.FgColor = BGR_WHITE;
+  Hint.BgColor = BGR_BLACK;
+  Hint.Location = PowerY + (ButtonHeight - 50) / 2;
+  DrawFastbootBitmap (&Hint, IconX - 32, 50, TRUE);
+
+  AsciiSPrint (Hint.Msg, sizeof (Hint.Msg), "Press the Volume keys");
+  Hint.Location = UpY + (DownY - UpY) / 2 + 9 - 44;
+  DrawFastbootBitmap (&Hint, IconX - 32, 35, TRUE);
+  AsciiSPrint (Hint.Msg, sizeof (Hint.Msg), "to select a different menu");
+  Hint.Location += 35;
+  DrawFastbootBitmap (&Hint, IconX - 32, 35, TRUE);
+
+  DrawFastbootArrow (IconX + IconWidth / 2 - 19, UpY, 28, TRUE);
+  DrawFastbootArrow (IconX + IconWidth / 2 - 19, DownY, 28, FALSE);
+  DrawFastbootPowerBlock (IconX, PowerY, IconWidth, ButtonHeight);
+  ChevronX = IconX + IconWidth / 2 - 6;
+  ChevronY = PowerY + ButtonHeight / 2;
+  if (ChevronY + 16 < ScreenHeight) {
+    for (I = 0; I <= 14; I++) {
+      GraphicsOutputProtocol->Blt (
+          GraphicsOutputProtocol, &ChevronColor, EfiBltVideoFill, 0, 0,
+          ChevronX + I, ChevronY - 15 + I, 5, 5, 0);
+      GraphicsOutputProtocol->Blt (
+          GraphicsOutputProtocol, &ChevronColor, EfiBltVideoFill, 0, 0,
+          ChevronX + I, ChevronY + 13 - I, 5, 5, 0);
+    }
+  }
 }
 
 EFI_STATUS BackUpBootLogoBltBuffer (VOID)
@@ -485,7 +655,6 @@ DrawMenu (MENU_MSG_INFO *TargetMenu, UINT32 *pHeight)
     goto Exit;
   }
   SetDisplayInfo (TargetMenu, FontDisplayInfo);
-
   ManipulateMenuMsg (TargetMenu);
   AsciiStrToUnicodeStr (TargetMenu->Msg, FontMessage);
 
@@ -498,8 +667,8 @@ DrawMenu (MENU_MSG_INFO *TargetMenu, UINT32 *pHeight)
   Status = gHiiFont->StringToImage (
       gHiiFont,
       /* Set to 0 for Bitmap mode */
-      EFI_HII_DIRECT_TO_SCREEN | EFI_HII_OUT_FLAG_WRAP, FontMessage,
-      FontDisplayInfo, &BltBuffer, 0, /* BltX */
+      EFI_HII_DIRECT_TO_SCREEN | EFI_HII_OUT_FLAG_WRAP,
+      FontMessage, FontDisplayInfo, &BltBuffer, 0,
       TargetMenu->Location,           /* BltY */
       &RowInfoArray, &RowInfoArraySize, NULL);
   if (Status != EFI_SUCCESS) {
@@ -538,6 +707,82 @@ Exit:
     FontDisplayInfo = NULL;
   }
   return Status;
+}
+
+STATIC EFI_STATUS
+DrawFastbootBitmap (MENU_MSG_INFO *Message, UINT32 X, UINT16 FontSize,
+                    BOOLEAN AlignRight)
+{
+  CONST UINT32 *Package = FontSize == 50 ? mGoogleSansFont50Package :
+                          FontSize == 35 ? mGoogleSansFont35Package :
+                                           mGoogleSansFont40Package;
+  CONST UINT8 *Glyphs[95];
+  UINT16 Widths[95];
+  CONST UINT8 *Block = (CONST UINT8 *)(Package + 1) + Package[3];
+  CONST CHAR8 *Char;
+  CONST CHAR8 *Value = NULL;
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL *Pixels;
+  EFI_STATUS Status;
+  UINT32 ScreenWidth = GetResolutionWidth ();
+  UINT32 ScreenHeight = GetResolutionHeight ();
+  UINT32 Width = 0, Height, Advance, Row, Col, Index, Glyph, Pitch;
+  UINT32 Foreground;
+
+  if (!AlignRight && FontSize == 40 && Message->FgColor != BGR_WHITE) {
+    Value = AsciiStrStr (Message->Msg, " - ");
+    if (Value)
+      Value += 3;
+  }
+
+  /* The generator emits one skip block followed by contiguous ASCII glyphs. */
+  Block += 3;
+  for (Index = 0; Index < ARRAY_SIZE (Glyphs); Index++) {
+    Widths[Index] = Block[1] | (Block[2] << 8);
+    Glyphs[Index] = Block + 11;
+    Block = Glyphs[Index] + ((Widths[Index] + 7) / 8) * FontSize;
+  }
+  if (Message->Location >= ScreenHeight || X >= ScreenWidth)
+    return EFI_INVALID_PARAMETER;
+
+  for (Char = Message->Msg; *Char && *Char != '\n'; Char++) {
+    Glyph = *Char >= ' ' && *Char <= '~' ? *Char - ' ' : '?' - ' ';
+    Width += Widths[Glyph];
+  }
+  if (AlignRight)
+    X = X > Width ? X - Width : 0;
+  Width = MIN (Width, ScreenWidth - X);
+  Height = MIN (FontSize, ScreenHeight - Message->Location);
+  if (!Width)
+    return EFI_SUCCESS;
+
+  Pixels = AllocatePool (Width * Height * sizeof (*Pixels));
+  if (!Pixels)
+    return EFI_OUT_OF_RESOURCES;
+  Advance = 0;
+  for (Char = Message->Msg; *Char && *Char != '\n' && Advance < Width; Char++) {
+    Glyph = *Char >= ' ' && *Char <= '~' ? *Char - ' ' : '?' - ' ';
+    Pitch = (Widths[Glyph] + 7) / 8;
+    Foreground = Value && Char < Value ? BGR_WHITE : Message->FgColor;
+    for (Row = 0; Row < Height; Row++)
+      for (Col = 0; Col < Widths[Glyph] && Advance + Col < Width; Col++)
+        Pixels[Row * Width + Advance + Col] =
+            mColors[(Glyphs[Glyph][Row * Pitch + Col / 8] & (0x80 >> (Col % 8)))
+                    ? Foreground : Message->BgColor];
+    Advance += Widths[Glyph];
+  }
+  Status = GraphicsOutputProtocol->Blt (
+      GraphicsOutputProtocol, Pixels, EfiBltBufferToVideo, 0, 0, X,
+      Message->Location, Width, Height, Width * sizeof (*Pixels));
+  FreePool (Pixels);
+  return Status;
+}
+
+EFI_STATUS
+DrawFastbootText (MENU_MSG_INFO *Message, UINT32 X, UINT16 FontSize)
+{
+  if (FontSize != 35 && FontSize != 40 && FontSize != 50)
+    return EFI_INVALID_PARAMETER;
+  return DrawFastbootBitmap (Message, X, FontSize, FALSE);
 }
 
 /**

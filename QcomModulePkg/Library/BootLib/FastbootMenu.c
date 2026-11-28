@@ -43,9 +43,16 @@
 STATIC OPTION_MENU_INFO gMenuInfo;
 
 #define OPTIONS_COUNT_DEVELOPER_MODE 2
+#define FASTBOOT_KEY_BUTTON_HEIGHT 110
+#define FASTBOOT_INFO_X 76
+#define FASTBOOT_INFO_ROW 50
+#define FASTBOOT_INFO_FONT_SIZE 40
+/* Bottom edge of both DEVICE STATE strings in the 40 px Medium bitmap. */
+#define FASTBOOT_STATE_INK_BOTTOM 32
+#define FASTBOOT_TITLE_TO_INFO 108
 
 STATIC MENU_MSG_INFO mFastbootOptionTitle[] = {
-    {{"START"},
+    {{"Start"},
      BIG_FACTOR,
      BGR_GREEN,
      BGR_BLACK,
@@ -87,7 +94,7 @@ STATIC MENU_MSG_INFO mFastbootOptionTitle[] = {
      OPTION_ITEM,
      0,
      QMMI},
-    {{"Emergency Download"},
+    {{"EDL"},
      BIG_FACTOR,
      BGR_ORANGE,
      BGR_BLACK,
@@ -127,36 +134,35 @@ STATIC MENU_MSG_INFO mFastbootOptionTitle[] = {
 #define FASTBOOT_MSG_INDEX_DEVELOPER              13
 
 STATIC MENU_MSG_INFO mFastbootCommonMsgInfo[] = {
-    {{"\nPress volume key to select, "
-      "and press power key to confirm\n\n"},
+    {{""},
      COMMON_FACTOR,
      BGR_WHITE,
      BGR_BLACK,
      COMMON,
      0,
      NOACTION},
-    {{"Fastboot mode\n\n"},
+    {{"Fastboot Mode"},
      COMMON_FACTOR,
-     BGR_YELLOW,
+       BGR_PIXEL_RED,
      BGR_BLACK,
      COMMON,
      0,
      NOACTION},
     {{"BUILD_TIME - "},
      COMMON_FACTOR,
-     BGR_GREEN,
+      BGR_WHITE,
      BGR_BLACK,
      COMMON,
      0,
      NOACTION},
     {{"CURRENT_SLOT - "},
      COMMON_FACTOR,
-     BGR_BLUE,
+      BGR_PIXEL_CYAN,
      BGR_BLACK,
      COMMON,
      0,
      NOACTION},
-    {{"\nPRODUCT_NAME - "},
+    {{"PRODUCT_NAME - "},
      COMMON_FACTOR,
      BGR_WHITE,
      BGR_BLACK,
@@ -205,14 +211,14 @@ STATIC MENU_MSG_INFO mFastbootCommonMsgInfo[] = {
      COMMON,
      0,
      NOACTION},
-    {{"\nDEVICE STATE - unlocked"},
+    {{"DEVICE STATE - unlocked"},
      COMMON_FACTOR,
-     BGR_RED,
+       BGR_PIXEL_YELLOW,
      BGR_BLACK,
      COMMON,
      0,
      NOACTION},
-    {{"\nDEVICE STATE - locked"},
+    {{"DEVICE STATE - locked"},
      COMMON_FACTOR,
      BGR_GREEN,
      BGR_BLACK,
@@ -246,46 +252,31 @@ STATIC CONST CHAR8 ABL_ENG_LOGO[][MAX_RSP_SIZE] = {
 EFI_STATUS
 UpdateFastbootOptionItem (UINT32 OptionItem, UINT32 *pLocation)
 {
-  EFI_STATUS Status = EFI_SUCCESS;
-  UINT32 Location = 0;
-  UINT32 Height = 0;
-  MENU_MSG_INFO *FastbootLineInfo = NULL;
+  UINT32 ScreenHeight = GetResolutionHeight ();
 
-  FastbootLineInfo = AllocateZeroPool (sizeof (MENU_MSG_INFO));
-  if (FastbootLineInfo == NULL) {
-    DEBUG ((EFI_D_ERROR, "Failed to allocate zero pool.\n"));
-    return EFI_OUT_OF_RESOURCES;
+  if (OptionItem >= ARRAY_SIZE (mFastbootOptionTitle))
+    return EFI_INVALID_PARAMETER;
+  /* Measured key centers: 14.5, 28, and 41.5 mm below the display top,
+   * on a 145 mm active display. DrawFastbootKeyHints takes top edges.
+   */
+  DrawFastbootKeyHints (ScreenHeight * 29 / 290 - 9,
+                        ScreenHeight * 56 / 290 - 9,
+                        ScreenHeight * 83 / 290 -
+                            FASTBOOT_KEY_BUTTON_HEIGHT / 2,
+                        FASTBOOT_KEY_BUTTON_HEIGHT,
+                        mFastbootOptionTitle[OptionItem].Msg);
+  if (pLocation != NULL) {
+    Slot BootSlot = GetCurrentSlotSuffix ();
+    /* From BUILD_TIME through the single visible DEVICE STATE row. */
+    UINT32 Rows = BootSlot.Suffix[0] ? 10 : 9;
+    UINT32 Reserved = FASTBOOT_INFO_X + (Rows - 1) * FASTBOOT_INFO_ROW +
+                      FASTBOOT_STATE_INK_BOTTOM;
+
+    *pLocation = ScreenHeight > Reserved + FASTBOOT_TITLE_TO_INFO ?
+                 ScreenHeight - Reserved : FASTBOOT_TITLE_TO_INFO;
   }
 
-  SetMenuMsgInfo (FastbootLineInfo, "__________", COMMON_FACTOR,
-                  mFastbootOptionTitle[OptionItem].FgColor,
-                  mFastbootOptionTitle[OptionItem].BgColor, LINEATION, Location,
-                  NOACTION);
-  Status = DrawMenu (FastbootLineInfo, &Height);
-  if (Status != EFI_SUCCESS)
-    goto Exit;
-  Location += Height;
-
-  mFastbootOptionTitle[OptionItem].Location = Location;
-  Status = DrawMenu (&mFastbootOptionTitle[OptionItem], &Height);
-  if (Status != EFI_SUCCESS)
-    goto Exit;
-  Location += Height;
-
-  FastbootLineInfo->Location = Location;
-  Status = DrawMenu (FastbootLineInfo, &Height);
-  if (Status != EFI_SUCCESS)
-    goto Exit;
-  Location += Height;
-
-Exit:
-  FreePool (FastbootLineInfo);
-  FastbootLineInfo = NULL;
-
-  if (pLocation != NULL)
-    *pLocation = Location;
-
-  return Status;
+  return EFI_SUCCESS;
 }
 
 /**
@@ -301,7 +292,6 @@ FastbootMenuShowScreen (OPTION_MENU_INFO *OptionMenuInfo)
   UINT32 Location = 0;
   UINT32 OptionItem = 0;
   UINT32 OptionItemCount = 0;
-  UINT32 Height = 0;
   UINT32 i = 0;
   UINT32 j = 0;
   CHAR8 StrTemp[MAX_RSP_SIZE] = "";
@@ -327,8 +317,16 @@ FastbootMenuShowScreen (OPTION_MENU_INFO *OptionMenuInfo)
   for (i = 0; i < ARRAY_SIZE (mFastbootCommonMsgInfo); i++) {
     switch (i) {
     case FASTBOOT_MSG_INDEX_HEADER:
+      continue;
     case FASTBOOT_MSG_INDEX_FASTBOOT:
-      break;
+      mFastbootCommonMsgInfo[i].Location = Location - FASTBOOT_TITLE_TO_INFO;
+      Status = DrawFastbootText (&mFastbootCommonMsgInfo[i], FASTBOOT_INFO_X, 50);
+      if (EFI_ERROR (Status))
+        return Status;
+      DrawFastbootWarningIcon (Location - FASTBOOT_TITLE_TO_INFO -
+                               MIN (Location - FASTBOOT_TITLE_TO_INFO,
+                                    GetResolutionHeight () * 7 / 300));
+      continue;
     case FASTBOOT_MSG_INDEX_BUILD_TIME:
       /* Get build time */
       AsciiStrnCatS (mFastbootCommonMsgInfo[i].Msg,
@@ -397,6 +395,8 @@ FastbootMenuShowScreen (OPTION_MENU_INFO *OptionMenuInfo)
       break;
     case FASTBOOT_MSG_INDEX_SECURE_BOOT:
       /* Get secure boot value */
+      mFastbootCommonMsgInfo[i].FgColor =
+          IsSecureBootEnabled () ? BGR_WHITE : BGR_PIXEL_RED;
       AsciiStrnCatS (
           mFastbootCommonMsgInfo[i].Msg, sizeof (mFastbootCommonMsgInfo[i].Msg),
           IsSecureBootEnabled () ? "yes" : "no",
@@ -425,10 +425,11 @@ FastbootMenuShowScreen (OPTION_MENU_INFO *OptionMenuInfo)
     }
 
     mFastbootCommonMsgInfo[i].Location = Location;
-    Status = DrawMenu (&mFastbootCommonMsgInfo[i], &Height);
+    Status = DrawFastbootText (&mFastbootCommonMsgInfo[i], FASTBOOT_INFO_X,
+                               FASTBOOT_INFO_FONT_SIZE);
     if (Status != EFI_SUCCESS)
       return Status;
-    Location += Height;
+    Location += FASTBOOT_INFO_ROW;
   }
 
   OptionMenuInfo->Info.MenuType = DISPLAY_MENU_FASTBOOT;

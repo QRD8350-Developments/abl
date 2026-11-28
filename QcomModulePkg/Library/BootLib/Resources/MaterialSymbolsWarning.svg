@@ -1,0 +1,8 @@
+<!--
+  Material Symbols: warning (FILL=1, wght=400, GRAD=0, opsz=24)
+  Source: https://fonts.google.com/icons?selected=Material+Symbols+Alerts:warning:FILL@1;wght@400;GRAD@0;opsz@24
+  The monochrome path is rasterized into WarningIconMask.h for GOP rendering.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <path fill="#ea4335" fill-rule="evenodd" d="M1 21 12 2l11 19zm11.713-3.287Q13 17.425 13 17t-.288-.712T12 16t-.712.288T11 17t.288.713T12 18q.425 0 .713-.287zM13 14h-2v-4h2v4z"/>
+</svg>
